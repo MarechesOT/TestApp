@@ -145,6 +145,8 @@ def transcribe_with_groq(audio: bytes, filename: str, api_key: str) -> str:
         headers={
             "Authorization": f"Bearer {api_key.strip()}",
             "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "User-Agent": "TestAppVoiceDraft/0.1",
+            "Accept": "application/json",
         },
         method="POST",
     )
