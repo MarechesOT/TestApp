@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TestApp — Voice Draft Prototype</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: "Segoe UI", Arial, sans-serif;
+      color: #172033;
+      background: #f3f5f8;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1050px; margin: 36px auto; padding: 0 20px; }
+    header { margin-bottom: 22px; }
+    h1 { margin: 0 0 5px; font-size: 27px; }
+    .subtle { color: #637083; font-size: 14px; line-height: 1.5; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 18px; align-items: start; }
+    .card { background: white; border: 1px solid #dfe5ec; border-radius: 12px; padding: 20px; box-shadow: 0 3px 14px #18314b0c; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; margin-bottom: 14px; }
+    button, .file-button {
+      border: 1px solid #c8d1dc; border-radius: 8px; padding: 10px 14px;
+      background: #fff; color: #172033; font: inherit; cursor: pointer;
+    }
+    button:hover, .file-button:hover { background: #f4f7fb; }
+    button.primary { background: #1d5fbf; border-color: #1d5fbf; color: white; font-weight: 600; }
+    button.primary:hover { background: #164d9c; }
+    button.recording { background: #b42332; border-color: #b42332; color: white; }
+    button:disabled { opacity: .58; cursor: wait; }
+    .file-button input { display: none; }
+    .key-row { display: flex; gap: 8px; margin: 12px 0; }
+    input[type="password"], input[type="text"], textarea {
+      width: 100%; border: 1px solid #cbd4df; border-radius: 8px; padding: 10px 12px;
+      font: inherit; background: white; color: #172033;
+    }
+    textarea { min-height: 390px; resize: vertical; font-size: 19px; line-height: 1.75; }
+    textarea[dir="rtl"] { text-align: right; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .status { min-height: 23px; color: #546477; font-size: 14px; margin: 4px 0 10px; }
+    .status.error { color: #b42332; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+    .chip { background: #eaf2ff; color: #184a8c; border-radius: 999px; padding: 5px 9px; font-size: 12px; }
+    details { margin-top: 12px; }
+    summary { cursor: pointer; color: #46576c; font-size: 14px; }
+    .raw { margin-top: 8px; padding: 10px; border-radius: 7px; background: #f5f7fa; white-space: pre-wrap; line-height: 1.6; direction: rtl; text-align: right; }
+    .pref-list { display: grid; gap: 7px; margin-top: 12px; }
+    .pref { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid #edf0f4; padding: 7px 0; }
+    .pref-text { direction: rtl; text-align: right; flex: 1; }
+    .pref button { padding: 4px 8px; font-size: 12px; }
+    .hint { margin-top: 12px; font-size: 12px; color: #697789; line-height: 1.5; }
+    .learn-form { display: grid; gap: 10px; margin-top: 12px; }
+    .learn-form .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .row-end { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    @media (max-width: 780px) {
+      main { margin-top: 20px; }
+      .layout { grid-template-columns: 1fr; }
+      textarea { min-height: 300px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Voice Draft</h1>
+    <div class="subtle">Record, review, edit, and teach preferred spellings. The prototype does not ask an AI to rewrite your words.</div>
+  </header>
+  <div class="layout">
+    <section class="card">
+      <div class="toolbar">
+        <button id="record" class="primary">● Record</button>
+        <label class="file-button">Upload audio<input id="upload" type="file" accept="audio/*"></label>
+        <button id="transcribe">Transcribe</button>
+        <button id="download">Download text</button>
+      </div>
+      <div id="status" class="status">Ready. Enter a Groq API key, then record or upload audio.</div>
+      <label for="apiKey">Groq API key <span class="subtle">(kept in this page only; sent only for transcription)</span></label>
+      <input id="apiKey" type="password" autocomplete="off" placeholder="Paste API key">
+      <div id="applied" class="chips"></div>
+      <label for="editor">Editable transcript</label>
+      <textarea id="editor" dir="rtl" spellcheck="false" placeholder="Your transcript will appear here. Review unfamiliar words before using them."></textarea>
+      <details>
+        <summary>Show original transcript</summary>
+        <div id="raw" class="raw"></div>
+      </details>
+      <div class="row-end">
+        <button id="teachCurrent">Teach a spelling from current transcript</button>
+      </div>
+      <div class="hint">A speech recognizer can still mishear a word. This app keeps the original transcript and applies only spelling preferences you have explicitly taught it.</div>
+    </section>
+
+    <aside class="card">
+      <h2 style="font-size:18px;margin:0 0 6px">Remembered spellings</h2>
+      <div class="subtle">Confirmed pairs are saved locally and used as recognition hints next time.</div>
+      <form id="learnForm" class="learn-form">
+        <div class="pair">
+          <div><label for="heard">Heard / mistaken</label><input id="heard" type="text" dir="auto" placeholder="נחרי"></div>
+          <div><label for="preferred">Preferred spelling</label><input id="preferred" type="text" dir="auto" placeholder="נכרי"></div>
+        </div>
+        <button class="primary" type="submit">Save preference</button>
+      </form>
+      <div id="preferences" class="pref-list"></div>
+      <div class="hint">These preferences are saved in a local SQLite file in this prototype folder. They are not uploaded to GitHub.</div>
+    </aside>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let audioBlob = null;
+  let recorder = null;
+  let chunks = [];
+  let rawTranscript = "";
+  let mediaStream = null;
+
+  function setStatus(message, isError = false) {
+    $("status").textContent = message;
+    $("status").classList.toggle("error", isError);
+  }
+
+  async function api(path, body) {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    return payload;
+  }
+
+  function escapeHtml(value) {
+    return value.replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    })[char]);
+  }
+
+  async function refreshPreferences() {
+    const response = await fetch("/api/preferences");
+    const payload = await response.json();
+    $("preferences").replaceChildren();
+    if (!payload.preferences.length) {
+      $("preferences").innerHTML = '<div class="hint">No learned spellings yet.</div>';
+      return;
+    }
+    for (const item of payload.preferences) {
+      const row = document.createElement("div");
+      row.className = "pref";
+      row.innerHTML = `<span class="pref-text">${escapeHtml(item.heard)} → ${escapeHtml(item.preferred)}</span>`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Forget";
+      remove.addEventListener("click", async () => {
+        await api("/api/preferences/delete", {heard: item.heard});
+        refreshPreferences();
+      });
+      row.append(remove);
+      $("preferences").append(row);
+    }
+  }
+
+  $("learnForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const result = await api("/api/preferences", {
+        heard: $("heard").value,
+        preferred: $("preferred").value
+      });
+      $("heard").value = "";
+      $("preferred").value = "";
+      refreshPreferences();
+      setStatus(`Saved spelling preference. ${result.preferences.length} preference(s) remembered.`);
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  });
+
+  $("teachCurrent").addEventListener("click", () => {
+    $("heard").focus();
+    setStatus("Enter the spelling the recognizer produced and your confirmed preferred spelling, then save it.");
+  });
+
+  $("record").addEventListener("click", async () => {
+    if (recorder && recorder.state === "recording") {
+      recorder.stop();
+      $("record").textContent = "● Record";
+      $("record").classList.remove("recording");
+      setStatus("Recording stopped. Click Transcribe when ready.");
+      return;
+    }
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({audio: true});
+      chunks = [];
+      recorder = new MediaRecorder(mediaStream);
+      recorder.addEventListener("dataavailable", (event) => {
+        if (event.data.size) chunks.push(event.data);
+      });
+      recorder.addEventListener("stop", () => {
+        audioBlob = new Blob(chunks, {type: recorder.mimeType || "audio/webm"});
+        mediaStream.getTracks().forEach((track) => track.stop());
+        mediaStream = null;
+      }, {once: true});
+      recorder.start();
+      $("record").textContent = "■ Stop recording";
+      $("record").classList.add("recording");
+      setStatus("Recording from your microphone…");
+    } catch (error) {
+      setStatus(`Microphone unavailable: ${error.message}`, true);
+    }
+  });
+
+  $("upload").addEventListener("change", (event) => {
+    audioBlob = event.target.files[0] || null;
+    if (audioBlob) setStatus(`Ready to transcribe: ${audioBlob.name} (${Math.ceil(audioBlob.size / 1024)} KB).`);
+  });
+
+  $("transcribe").addEventListener("click", async () => {
+    if (!audioBlob) {
+      setStatus("Record or upload an audio clip first.", true);
+      return;
+    }
+    const key = $("apiKey").value.trim();
+    if (!key) {
+      setStatus("Paste your Groq API key. It is not stored by the app.", true);
+      return;
+    }
+    $("transcribe").disabled = true;
+    setStatus("Transcribing audio…");
+    try {
+      const bytes = new Uint8Array(await audioBlob.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      const result = await api("/api/transcribe", {
+        api_key: key,
+        filename: $("upload").files[0]?.name || "recording.webm",
+        audio_hex: Array.from(binary, (char) => char.charCodeAt(0).toString(16).padStart(2, "0")).join("")
+      });
+      rawTranscript = result.raw;
+      $("raw").textContent = result.raw;
+      $("editor").value = result.text;
+      $("applied").replaceChildren();
+      for (const item of result.applied) {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.textContent = `${item.heard} → ${item.preferred} (${item.count})`;
+        $("applied").append(chip);
+      }
+      setStatus(result.applied.length
+        ? `Done. Applied ${result.applied.length} confirmed spelling preference(s). Review the transcript.`
+        : "Done. Review the transcript; no learned spelling preferences were applied.");
+    } catch (error) {
+      setStatus(error.message, true);
+    } finally {
+      $("transcribe").disabled = false;
+    }
+  });
+
+  $("download").addEventListener("click", () => {
+    const blob = new Blob([$("editor").value], {type: "text/plain;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "voice-draft.txt";
+    link.click();
+    URL.revokeObjectURL(url);
+  });
+
+  refreshPreferences().catch((error) => setStatus(error.message, true));
+</script>
+</body>
+</html>
