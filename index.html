@@ -35,6 +35,10 @@
       width: 100%; border: 1px solid #cbd4df; border-radius: 8px; padding: 10px 12px;
       font: inherit; background: white; color: #172033;
     }
+    select {
+      border: 1px solid #cbd4df; border-radius: 8px; padding: 9px 10px;
+      font: inherit; background: white; color: #172033;
+    }
     textarea { min-height: 390px; resize: vertical; font-size: 19px; line-height: 1.75; }
     textarea[dir="rtl"] { text-align: right; }
     label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
@@ -77,6 +81,16 @@
       <div id="status" class="status">Ready. Enter a Groq API key, then record or upload audio.</div>
       <label for="apiKey">Groq API key <span class="subtle">(kept in this page only; sent only for transcription)</span></label>
       <input id="apiKey" type="password" autocomplete="off" placeholder="Paste API key">
+      <div style="margin:12px 0">
+        <label for="language">Primary speech language</label>
+        <select id="language">
+          <option value="he" selected>Hebrew / Aramaic (recommended)</option>
+          <option value="auto">Mixed languages (automatic detection)</option>
+          <option value="yi">Yiddish</option>
+          <option value="en">English</option>
+        </select>
+        <span class="subtle">Uses Whisper Large v3 for higher-accuracy multilingual transcription.</span>
+      </div>
       <div id="applied" class="chips"></div>
       <label for="editor">Editable transcript</label>
       <textarea id="editor" dir="rtl" spellcheck="false" placeholder="Your transcript will appear here. Review unfamiliar words before using them."></textarea>
@@ -234,6 +248,7 @@
       }
       const result = await api("/api/transcribe", {
         api_key: key,
+        language: $("language").value,
         filename: $("upload").files[0]?.name || "recording.webm",
         audio_hex: Array.from(binary, (char) => char.charCodeAt(0).toString(16).padStart(2, "0")).join("")
       });
@@ -247,9 +262,12 @@
         chip.textContent = `${item.heard} → ${item.preferred} (${item.count})`;
         $("applied").append(chip);
       }
-      setStatus(result.applied.length
-        ? `Done. Applied ${result.applied.length} confirmed spelling preference(s). Review the transcript.`
-        : "Done. Review the transcript; no learned spelling preferences were applied.");
+      const noHebrew = $("language").value === "he" && !/[\u0590-\u05FF]/.test(result.text);
+      setStatus(noHebrew
+        ? "No Hebrew letters were returned. Check the audio or try Mixed languages; the original transcript is shown for review."
+        : result.applied.length
+          ? `Done. Applied ${result.applied.length} confirmed spelling preference(s). Review the transcript.`
+          : "Done. Review the transcript; no learned spelling preferences were applied.");
     } catch (error) {
       setStatus(error.message, true);
     } finally {

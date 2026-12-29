@@ -39,6 +39,28 @@ class SpellingPreferenceTests(unittest.TestCase):
                 app.forget_preference("נחרי")
                 self.assertEqual(app.get_preferences(), [])
 
+    def test_transcription_uses_hebrew_language_and_hebrew_script_prompt(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return b'{"text":"\xd7\xa0\xd7\x9b\xd7\xa8\xd7\x99"}'
+
+        with patch.object(app, "get_preferences", return_value=[]):
+            with patch.object(app.urllib.request, "urlopen", return_value=FakeResponse()) as urlopen:
+                text = app.transcribe_with_groq(b"audio", "clip.webm", "test-key", language="he")
+
+        request = urlopen.call_args.args[0]
+        body = request.data.decode("utf-8")
+        self.assertEqual(text, "נכרי")
+        self.assertIn("whisper-large-v3", body)
+        self.assertIn('name="language"\r\n\r\nhe', body)
+        self.assertIn("Hebrew letters, not transliteration", body)
+
     def test_local_http_preferences_endpoint(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir) / "preferences.sqlite3"

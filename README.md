@@ -24,7 +24,8 @@ python app.py
 
 ## Accuracy and spelling policy
 
-- The prototype calls Groq's Whisper transcription endpoint. Audio is sent to that provider only when **Transcribe** is clicked.
+- The prototype calls Groq's multilingual `whisper-large-v3` transcription endpoint and defaults to Hebrew/Aramaic as the primary language. Audio is sent to that provider only when **Transcribe** is clicked.
+- The prompt asks for Hebrew and Aramaic in Hebrew letters (not transliteration), and the language selector can switch to auto-detect, Yiddish, or English.
 - It does not call an LLM to rewrite or polish the transcript. The provider may still mishear speech; the raw transcript remains available.
 - The app only rewrites a spelling when you have explicitly saved that exact heard-to-preferred pair. It does not claim that every possible Hebrew, Aramaic, Yiddish, or English word has been checked against a complete dictionary.
 - Learning is automatic in the practical sense that confirmed preferences are retained and used as hints and exact-match corrections on later recordings. No user-side model training is required.

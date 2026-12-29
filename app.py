@@ -100,34 +100,44 @@ def apply_preferences(text: str, preferences: list[dict[str, str]]) -> tuple[str
     return updated, applied
 
 
-def transcribe_with_groq(audio: bytes, filename: str, api_key: str) -> str:
+def transcribe_with_groq(
+    audio: bytes,
+    filename: str,
+    api_key: str,
+    language: str = "he",
+) -> str:
     if not api_key.strip():
         raise ValueError("Paste a Groq API key to use transcription. The key is not saved.")
     if not audio:
         raise ValueError("The audio recording is empty.")
     if len(audio) > MAX_AUDIO_BYTES:
         raise ValueError("Audio is over 24 MB. Please record a shorter clip or upload a smaller file.")
+    if language not in {"he", "yi", "en", "auto"}:
+        raise ValueError("Choose Hebrew/Aramaic, Yiddish, English, or automatic language detection.")
 
     preferences = get_preferences()
     terms = [f'{item["preferred"]} (preferred spelling)' for item in preferences]
-    prompt = ""
+    prompt = (
+        "Transcribe the speech faithfully. Write Hebrew and Aramaic words in Hebrew letters, "
+        "not transliteration. Do not translate, paraphrase, or add words. Keep spoken English "
+        "in Latin letters."
+    )
     if terms:
-        prompt = (
-            "Transcribe exactly what is spoken. Use these user-confirmed spellings when the "
-            "spoken word matches: " + ", ".join(terms[:35])
-        )[:850]
+        prompt += " User-confirmed preferred spellings: " + ", ".join(terms[:20])
+    prompt = prompt[:850]
 
     boundary = "----TestAppBoundary7MA4YWxkTrZu0gW"
     safe_filename = Path(filename).name.replace('"', "")
     parts = [
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3-turbo\r\n".encode(),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-large-v3\r\n".encode(),
         f"--{boundary}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n".encode(),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n{prompt}\r\n".encode(
+            "utf-8"
+        ),
     ]
-    if prompt:
+    if language != "auto":
         parts.append(
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n{prompt}\r\n".encode(
-                "utf-8"
-            )
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{language}\r\n".encode()
         )
     parts.extend(
         [
@@ -221,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
                     audio,
                     str(data.get("filename", "recording.webm")),
                     str(data.get("api_key", "")),
+                    str(data.get("language", "he")),
                 )
                 corrected, applied = apply_preferences(raw, get_preferences())
                 self.send_json(200, {"raw": raw, "text": corrected, "applied": applied})
