@@ -1,0 +1,27 @@
+# Core Desktop UI & AI (Zero GPU/VRAM requirement — works smoothly on 8 GB RAM / Intel Iris Xe)
+PySide6>=6.7.0
+google-genai>=1.0.0
+requests>=2.31.0
+
+# PDF-to-EPUB 3 Bank (Bold + Ha'aros)
+pymupdf>=1.24.0
+ebooklib>=0.18
+
+# Microphone Recording (16 kHz mono WAV)
+sounddevice>=0.4.6
+soundfile>=0.12.1
+numpy>=1.26.0
+
+# Packaging to 64-bit Windows .exe
+pyinstaller>=6.6.0
+
+# --- OPTIONAL EXTRAS (uncomment only if you need them; NO CUDA required!) ---
+# Offline CPU-only Whisper fallback (uses device="cpu", compute_type="int8"):
+# faster-whisper>=1.0.0
+
+# Word (.docx) import/export support:
+python-docx>=1.1.0
+
+# Scanned PDF OCR support (also install Tesseract OCR with 'heb' data on Windows):
+# pytesseract>=0.3.10
+# pillow>=10.0.0
