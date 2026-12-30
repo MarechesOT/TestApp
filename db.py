@@ -47,6 +47,14 @@ SOURCE_BANK_DB_PATH = DATA_DIR / "source_bank.db"
 HISTORY_DB_PATH = DATA_DIR / "history.db"
 
 
+class _ClosingSQLiteConnection(sqlite3.Connection):
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
 def ensure_directories() -> None:
     """Create required writable runtime folders if they do not yet exist."""
     for folder in (
@@ -162,7 +170,7 @@ def compute_fast_file_hash(path: Path, sample_bytes: int = 131072) -> str:
 
 def _connect_learning() -> sqlite3.Connection:
     ensure_directories()
-    conn = sqlite3.connect(str(LEARNING_DB_PATH))
+    conn = sqlite3.connect(str(LEARNING_DB_PATH), factory=_ClosingSQLiteConnection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -703,7 +711,7 @@ def export_training_dataset_zip(out_path: Optional[Path] = None) -> Tuple[Path, 
 
 def _connect_source_bank() -> sqlite3.Connection:
     ensure_directories()
-    conn = sqlite3.connect(str(SOURCE_BANK_DB_PATH))
+    conn = sqlite3.connect(str(SOURCE_BANK_DB_PATH), factory=_ClosingSQLiteConnection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -1170,7 +1178,7 @@ def search_source_bank(query: str, limit: int = 10) -> List[Dict[str, Any]]:
 
 def _connect_history() -> sqlite3.Connection:
     ensure_directories()
-    conn = sqlite3.connect(str(HISTORY_DB_PATH))
+    conn = sqlite3.connect(str(HISTORY_DB_PATH), factory=_ClosingSQLiteConnection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -1204,6 +1212,7 @@ def init_history_db() -> None:
                 name TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL DEFAULT '',
                 body TEXT NOT NULL DEFAULT '',
+                body_html TEXT NOT NULL DEFAULT '',
                 haaros_json TEXT NOT NULL DEFAULT '[]',
                 tags TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
@@ -1212,6 +1221,14 @@ def init_history_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_haaros_records_updated ON haaros_records(updated_at DESC);
             """
         )
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(haaros_records)")
+        }
+        if "body_html" not in columns:
+            conn.execute(
+                "ALTER TABLE haaros_records ADD COLUMN body_html TEXT NOT NULL DEFAULT ''"
+            )
 
 
 def upsert_saved_haara(title: str, file_path: str, preview: str = "") -> int:
@@ -1351,6 +1368,7 @@ def upsert_haara_record(
     record_id: Optional[str] = None,
     updated_at: Optional[str] = None,
     synced_at: str = "",
+    body_html: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Insert or update a structured Ha'ara record in haaros_records."""
     init_history_db()
@@ -1359,22 +1377,27 @@ def upsert_haara_record(
     clean_name = (name or "").strip()
     clean_title = (title or "").strip() or "Untitled Ha'ara"
     clean_body = body or ""
+    clean_body_html = body_html or ""
     clean_tags = ", ".join(
         t.strip() for t in re.split(r"[,;]+", tags or "") if t.strip()
     )
     haaros_json = json.dumps(haaros_list or [], ensure_ascii=False)
+    stored_body_html = clean_body_html
 
     with _connect_history() as conn:
         existing = conn.execute(
-            "SELECT id, synced_at FROM haaros_records WHERE id = ?",
+            "SELECT id, synced_at, body_html FROM haaros_records WHERE id = ?",
             (rid,),
         ).fetchone()
         if existing:
             keep_synced = synced_at if synced_at else ""
+            stored_body_html = (
+                clean_body_html if body_html is not None else str(existing["body_html"] or "")
+            )
             conn.execute(
                 """
                 UPDATE haaros_records
-                SET name = ?, title = ?, body = ?, haaros_json = ?, tags = ?,
+                SET name = ?, title = ?, body = ?, body_html = ?, haaros_json = ?, tags = ?,
                     updated_at = ?, synced_at = ?
                 WHERE id = ?
                 """,
@@ -1382,6 +1405,7 @@ def upsert_haara_record(
                     clean_name,
                     clean_title,
                     clean_body,
+                    stored_body_html,
                     haaros_json,
                     clean_tags,
                     now,
@@ -1393,14 +1417,15 @@ def upsert_haara_record(
             conn.execute(
                 """
                 INSERT INTO haaros_records
-                    (id, name, title, body, haaros_json, tags, updated_at, synced_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, name, title, body, body_html, haaros_json, tags, updated_at, synced_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rid,
                     clean_name,
                     clean_title,
                     clean_body,
+                    clean_body_html,
                     haaros_json,
                     clean_tags,
                     now,
@@ -1412,6 +1437,7 @@ def upsert_haara_record(
         "name": clean_name,
         "title": clean_title,
         "body": clean_body,
+        "body_html": stored_body_html,
         "haaros_json": haaros_json,
         "tags": clean_tags,
         "updated_at": now,

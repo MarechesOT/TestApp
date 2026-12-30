@@ -75,6 +75,7 @@ class SettingsDialog(QDialog):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
+        self.settings_tabs = QTabWidget()
 
         hw_banner = QLabel(
             "<b>Hardware Profile:</b> 64-bit Windows · 8 GB RAM · Intel Iris Xe "
@@ -88,7 +89,7 @@ class SettingsDialog(QDialog):
         )
         layout.addWidget(hw_banner)
 
-        tabs = QTabWidget()
+        tabs = self.settings_tabs
         layout.addWidget(tabs)
 
         # --- Tab 1: AI & API Keys ---
@@ -152,8 +153,8 @@ class SettingsDialog(QDialog):
 
         groq_note = QLabel(
             'Get a free key at <a href="https://console.groq.com/keys">console.groq.com/keys</a>. '
-            "Groq is fast and recommended for voice/chat when Gemini is busy. "
-            "Gemini remains wired for AI Vision OCR."
+            "When both API keys are configured, Gemini automatically backs up Groq for chat, "
+            "review, and voice if the selected service fails. Gemini is also used for AI Vision OCR."
         )
         groq_note.setOpenExternalLinks(True)
         groq_note.setWordWrap(True)
@@ -398,12 +399,16 @@ class SettingsDialog(QDialog):
         rt_layout.addLayout(add_rt_row)
 
         tabs.addTab(rt_tab, "Roshei Teivos")
+        self._roshei_teivos_tab_index = tabs.indexOf(rt_tab)
 
         # Buttons
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def open_roshei_teivos_tab(self) -> None:
+        self.settings_tabs.setCurrentIndex(self._roshei_teivos_tab_index)
 
     def _load_values(self) -> None:
         idx = self.backend_combo.findData(self.cfg.get("ai_backend", "gemini"))

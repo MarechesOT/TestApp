@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai_client import AIClientError, generate_text
-from db import save_document_snapshot
+from db import list_corrections, list_glossary, list_roshei_teivos, save_document_snapshot
 
 
 def _extract_json_array(raw: str) -> List[Dict[str, str]]:
@@ -71,24 +71,48 @@ class ReviewWorker(QThread):
         self.target_text = target_text
 
     def run(self) -> None:
+        known_terms = {
+            str(row.get("right_form") or "").strip()
+            for row in list_corrections(limit=100)
+        }
+        known_terms.update(
+            str(row.get("term") or "").strip()
+            for row in list_glossary(limit=100)
+        )
+        known_terms.update(
+            str(row.get("abbr") or "").strip()
+            for row in list_roshei_teivos()
+        )
+        known_terms = {term for term in known_terms if term}
         system = (
             "You are a careful Torah editor reviewing a Kovetz Ha'aros document "
             "(Hebrew, Aramaic, Yiddish, and/or English). "
+            "Check spelling as well as grammar, sources, and style. Identify only clear spelling "
+            "errors; be especially conservative with Hebrew, Aramaic, Yiddish, uncommon Torah terms, "
+            "Roshei Teivos, and legitimate variant spellings. Do not invent a correction when unsure. "
+            "The user's known spellings and abbreviations are valid and must not be flagged. "
             "Return ONLY a JSON array of concrete, conservative edit suggestions. "
             "Each object MUST have these exact keys:\n"
             '  "original": exact verbatim substring from the document,\n'
             '  "suggested": improved wording,\n'
             '  "reason": concise reason for the suggestion,\n'
-            '  "category": one of "typo", "grammar", "style", "clarity", "source", "haara".\n'
+            '  "category": one of "spelling", "typo", "grammar", "style", "clarity", "source", "haara".\n'
             "If the text looks great, return []."
         )
+        if known_terms:
+            system += "\nKnown user terms (do not mark as misspellings): " + ", ".join(sorted(known_terms)[:200])
         prompt = (
-            "Review the following text and return a JSON array of suggestions ONLY:\n\n"
+            "Review the following text, including spelling, and return a JSON array of suggestions ONLY. "
+            "Every 'original' value must be copied exactly from the text:\n\n"
             f"{self.target_text[:6000]}"
         )
         try:
             raw = generate_text(prompt=prompt, system_instruction=system, json_mode=True)
-            suggestions = _extract_json_array(raw)
+            suggestions = [
+                suggestion
+                for suggestion in _extract_json_array(raw)
+                if suggestion["original"] in self.target_text
+            ]
             self.finished_ok.emit(suggestions)
         except AIClientError as exc:
             self.failed.emit(str(exc))

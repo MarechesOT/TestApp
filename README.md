@@ -9,6 +9,7 @@ A lightweight, runnable Python desktop app for Torah editorial desks (Kovetz Ha'
 Because this machine has **8 GB RAM** and **Intel Iris Xe with only 128 MB dedicated VRAM (3.8 GB shared memory)** — with no dedicated NVIDIA GPU:
 
 - **Default Voice (Groq Whisper Large v3)**: Uses Hebrew as the primary language and asks for Hebrew/Aramaic/Yiddish in Hebrew script, while retaining spoken English in Latin letters. Large v3 is selected over Turbo to prioritize transcription quality.
+- **Gemini backup**: If both Groq and Gemini keys are configured, Gemini is tried automatically when Groq fails for chat, review, or voice.
 - **Local spelling memory**: Confirmed exact corrections are stored in SQLite on this PC and can be applied deterministically to later transcripts. No generative rewrite runs by default.
 - **Approved training samples**: Audio and the transcript you approve are saved locally only when you choose the explicit insert/learn action. Raw ASR output is not treated as corrected ground truth.
 - **Important limit**: spelling memory and saved clips improve later recognition hints and enable optional fine-tuning; they do not automatically retrain Whisper on the PC.
@@ -24,7 +25,8 @@ Because this machine has **8 GB RAM** and **Intel Iris Xe with only 128 MB dedic
 
 1. **RTL Rich Text Editor (`editor.py`)**
    - Native right-to-left (`dir="rtl"`) Hebrew/Aramaic/Yiddish/English editing.
-   - Bold, Italic, Underline, Headings (H1–H3), alignment, RTL/LTR toggle, and numbered `הערה` (footnote) insertion.
+   - Bold, Italic, Underline, Headings (H1–H3), lists, alignment, RTL/LTR toggle, and numbered `הערה` (footnote) insertion.
+   - **Save Edits** stores rich formatting in the local Ha'aros database; `.docx` export remains available.
    - Save/load `.html`, `.txt`, `.md`, and optional `.docx` (if `python-docx` is installed).
 
 2. **Ashkenazi Voice Recognition & Correction Memory (`voice_engine.py`)**
@@ -39,12 +41,14 @@ Because this machine has **8 GB RAM** and **Intel Iris Xe with only 128 MB dedic
    - **Scan & Sync Folders** runs in a background thread (`QThread`) with progress bar and converted/skipped/errors summary. Uses path + modified time + fast hash so repeat scans skip unchanged PDFs instantly.
    - Converts digital PDFs to clean **RTL Hebrew EPUB 3** preserving **bold** (`flags & 16` / bold font names -> `<strong>`) and heuristically separating **ha'aros (footnotes)** into `<aside epub:type="footnote">`.
    - Indexes extracted text & footnotes into a local **SQLite FTS5** database (`data/source_bank.db`) for instant low-RAM search.
+   - Add and index multiple UTF-8/Windows-Hebrew `.txt` sources directly from the Indexed Books tab.
    - Optional **Tesseract OCR (`heb`)** hook for scanned PDFs with clear feedback if Tesseract is not installed.
 
 4. **Torah Sources Sidebar (`sources_sidebar.py`)**
    - Scans your document or highlighted selection for English & Hebrew references (e.g., *Berachos 2a*, *Tanya 1*, *רמב"ם*, *תניא*, *לקוטי שיחות*).
    - Queries **Sefaria's free public API** AND your **local FTS5 EPUB bank** simultaneously.
    - One-click **Paste into Editor** or **Insert as Ha'ara**.
+   - Hebrew/English keyboard-layout alternatives are used only when they resolve to a known alias or full source title.
 
 5. **Style-Matching AI Chat (`chat_panel.py`)**
    - Automatically includes an excerpt of your active document + your custom style profile notes so drafts match your exact Kovetz Ha'aros / Chabad tone.
@@ -52,6 +56,7 @@ Because this machine has **8 GB RAM** and **Intel Iris Xe with only 128 MB dedic
 
 6. **Suggest-Only Document Reviewer (`reviewer.py`)**
    - Requests structured JSON suggestions (`original`, `suggested`, `reason`, `category`).
+   - Explicitly checks clear spelling mistakes while protecting saved custom spellings and Roshei Teivos.
    - **Never modifies your document automatically.**
    - **Accept** / **Reject** / **Accept All** cards.
 
@@ -59,6 +64,10 @@ Because this machine has **8 GB RAM** and **Intel Iris Xe with only 128 MB dedic
    - Persists document snapshots in `data/history.db` with timestamp, document label, and short user note.
    - Automatically saves a safety snapshot before applying **Accept** or **Accept All** review edits.
    - Preview old text, view a unified diff vs the current editor, edit snapshot notes, and **restore any version with one click** (automatically backing up the current text first).
+
+8. **Custom vocabulary and legacy import**
+   - Manage custom spelling corrections and learned Torah terms in **Tools → Manage Custom Spellings & Learned Words**; manage Roshei Teivos in **Tools → Manage Roshei Teivos**.
+   - **File → Import Old App Data** imports local settings, databases, recordings, documents, and library assets. Databases are integrity-checked and the current data/library are moved to a dated local backup before importing.
 
 ---
 
@@ -74,7 +83,8 @@ Because this machine has **8 GB RAM** and **Intel Iris Xe with only 128 MB dedic
 
 1. Create a Groq API key at [console.groq.com/keys](https://console.groq.com/keys).
 2. Open **Settings -> Preferences & API Keys… -> AI & API Keys**, paste the key, and click **Save**. It stays in the local `data/config.json`.
-3. Keep `data/` private and backed up locally. It contains the database, settings, and potentially voice samples. GitHub stores source code only; the database and user content are ignored by Git.
+3. Optionally add a Gemini key on the same settings page to enable the automatic backup for chat, review, and voice.
+4. Keep `data/` private and backed up locally. It contains the database, settings, and potentially voice samples. GitHub stores source code only; the database and user content are ignored by Git.
 
 Run the focused voice-default/request tests from the project folder with:
 

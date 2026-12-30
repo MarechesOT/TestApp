@@ -6,6 +6,8 @@ data/
 build/
 dist/
 library/
+backups/
+.legacy-import-staging-*/
 *.db
 *.sqlite
 *.sqlite3

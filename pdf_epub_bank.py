@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+TEXT_SOURCE_CHUNK_CHARS = 2400
 
 from ai_client import AIClientError, ocr_page_with_gemini_vision
 from db import (
@@ -71,6 +72,7 @@ from db import (
     register_book_with_chunks,
     remove_watched_folder,
     replace_word_in_book_chunks,
+    register_book_with_chunks,
     save_cached_ocr_page,
     search_source_bank,
     set_watched_folder_recursive,
@@ -595,6 +597,73 @@ def _collect_pdfs_in_folder(folder_path: Path, recursive: bool) -> List[Path]:
     return sorted(p.resolve() for p in pattern_iter if p.is_file())
 
 
+def _read_text_source(path: Path) -> str:
+    raw = path.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1255")
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _chunk_text_source(text: str, max_chars: int = TEXT_SOURCE_CHUNK_CHARS) -> List[str]:
+    paragraphs = [part.strip() for part in re.split(r"\n\s*\n+", text) if part.strip()]
+    chunks: List[str] = []
+    current: List[str] = []
+    current_size = 0
+
+    def flush() -> None:
+        nonlocal current, current_size
+        if current:
+            chunks.append("\n\n".join(current))
+            current = []
+            current_size = 0
+
+    for paragraph in paragraphs:
+        if len(paragraph) > max_chars:
+            flush()
+            chunks.extend(
+                paragraph[offset:offset + max_chars]
+                for offset in range(0, len(paragraph), max_chars)
+            )
+        elif current and current_size + len(paragraph) + 2 > max_chars:
+            flush()
+            current.append(paragraph)
+            current_size = len(paragraph)
+        else:
+            current.append(paragraph)
+            current_size += len(paragraph) + (2 if len(current) > 1 else 0)
+    flush()
+    return chunks
+
+
+def import_text_source(path: Path) -> int:
+    resolved = path.expanduser().resolve()
+    if not resolved.is_file() or resolved.suffix.lower() != ".txt":
+        raise ValueError(f"Not a TXT file: {resolved}")
+    text = _read_text_source(resolved)
+    if not text:
+        raise ValueError(f"Text source is empty: {resolved.name}")
+    pieces = _chunk_text_source(text)
+    stat = resolved.stat()
+    return register_book_with_chunks(
+        title=f"TXT: {resolved.stem}",
+        author="",
+        source_pdf_path=str(resolved),
+        epub_path=str(resolved),
+        page_count=len(pieces),
+        chunks=[
+            (idx, f"Text source · part {idx}", content, 0)
+            for idx, content in enumerate(pieces, start=1)
+        ],
+        file_mtime=stat.st_mtime,
+        file_hash=compute_fast_file_hash(resolved),
+    )
+
+
 class ConvertFilesWorker(QThread):
     progress = Signal(int, int, str)
     log_line = Signal(str)
@@ -637,6 +706,38 @@ class ConvertFilesWorker(QThread):
                 errors += 1
                 self.log_line.emit(f"✗ {pdf_path.name}: {exc}")
         self.finished_summary.emit(converted, skipped, errors)
+
+
+class ImportTextSourcesWorker(QThread):
+    progress = Signal(int, int, str)
+    log_line = Signal(str)
+    finished_summary = Signal(int, int, int)
+
+    def __init__(self, paths: List[Path], parent=None):
+        super().__init__(parent)
+        self.paths = paths
+        self._cancel_requested = False
+
+    def request_cancel(self) -> None:
+        self._cancel_requested = True
+
+    def run(self) -> None:
+        imported = 0
+        errors = 0
+        total = len(self.paths)
+        for idx, path in enumerate(self.paths, start=1):
+            if self._cancel_requested:
+                self.log_line.emit("TXT source indexing cancelled by user.")
+                break
+            self.progress.emit(idx, max(total, 1), f"Indexing {path.name}…")
+            try:
+                import_text_source(path)
+                imported += 1
+                self.log_line.emit(f"✓ Indexed TXT source: {path.name}")
+            except Exception as exc:
+                errors += 1
+                self.log_line.emit(f"✗ {path.name}: {exc}")
+        self.finished_summary.emit(imported, 0, errors)
 
 
 class FolderSyncWorker(QThread):
@@ -782,6 +883,11 @@ class PdfBankPanel(QWidget):
 
         self.import_one_btn = QPushButton("Convert PDF(s)…")
         self.import_one_btn.clicked.connect(self._convert_selected_pdfs)
+        self.import_text_btn = QPushButton("Add TXT Source(s)…")
+        self.import_text_btn.setToolTip(
+            "Index plain-text sources from one or more files; original TXT files stay where they are."
+        )
+        self.import_text_btn.clicked.connect(self._add_text_sources)
 
         self.retry_failed_btn = QPushButton("↻ Retry Failed Pages")
         self.retry_failed_btn.setProperty("danger", True)
@@ -849,7 +955,7 @@ class PdfBankPanel(QWidget):
         b_layout.addWidget(self.search_results)
 
         self.books_table = QTableWidget(0, 3)
-        self.books_table.setHorizontalHeaderLabels(["Title", "Pages", "Chunks"])
+        self.books_table.setHorizontalHeaderLabels(["Title", "Pages / Parts", "Chunks"])
         self.books_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.books_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.books_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -860,6 +966,7 @@ class PdfBankPanel(QWidget):
         open_epub_btn.clicked.connect(self._open_epubs_folder)
         del_book_btn = QPushButton("Remove Selected")
         del_book_btn.clicked.connect(self._delete_selected_book)
+        book_btn_row.addWidget(self.import_text_btn)
         book_btn_row.addWidget(open_epub_btn)
         book_btn_row.addWidget(del_book_btn)
         b_layout.addLayout(book_btn_row)
@@ -906,6 +1013,7 @@ class PdfBankPanel(QWidget):
     def _set_busy(self, busy: bool) -> None:
         self.sync_btn.setEnabled(not busy)
         self.import_one_btn.setEnabled(not busy)
+        self.import_text_btn.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
         if busy:
             self.retry_failed_btn.setEnabled(False)
@@ -971,6 +1079,32 @@ class PdfBankPanel(QWidget):
         self._worker.book_flagged.connect(self._on_book_flagged)
         self._worker.finished_summary.connect(self._on_finished)
         self._worker.start()
+
+    def _add_text_sources(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Select Plain-Text Source Files",
+            "",
+            "Text Files (*.txt)",
+        )
+        if not paths:
+            return
+        self._set_busy(True)
+        self.progress_bar.setValue(0)
+        self._worker = ImportTextSourcesWorker([Path(p) for p in paths], parent=self)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.log_line.connect(self.log_box.append)
+        self._worker.finished_summary.connect(self._on_text_import_finished)
+        self._worker.start()
+
+    def _on_text_import_finished(self, imported: int, _skipped: int, errors: int) -> None:
+        self._set_busy(False)
+        self.progress_bar.setValue(100)
+        summary = f"TXT sources indexed: {imported} · Errors: {errors}"
+        self.status_label.setText(summary)
+        self.log_box.append(summary)
+        self.refresh_books()
+        self.bank_updated.emit()
 
     def _cancel_active(self) -> None:
         if self._worker and hasattr(self._worker, "request_cancel"):
@@ -1052,7 +1186,11 @@ class PdfBankPanel(QWidget):
         for r_idx, b in enumerate(books):
             t_item = QTableWidgetItem(b["title"])
             t_item.setData(Qt.UserRole, int(b["id"]))
-            t_item.setToolTip(f"EPUB: {b['epub_path']}\nPDF: {b['source_pdf_path']}")
+            source_path = str(b.get("source_pdf_path") or "")
+            if Path(source_path).suffix.lower() == ".txt":
+                t_item.setToolTip(f"TXT source: {source_path}")
+            else:
+                t_item.setToolTip(f"EPUB: {b['epub_path']}\nPDF: {source_path}")
             self.books_table.setItem(r_idx, 0, t_item)
             self.books_table.setItem(r_idx, 1, QTableWidgetItem(str(b["page_count"])))
             self.books_table.setItem(r_idx, 2, QTableWidgetItem(str(b["chunk_count"])))

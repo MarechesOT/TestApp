@@ -10,10 +10,11 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QThread, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QInputDialog,
     QLabel,
     QMainWindow,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from chat_panel import ChatPanel
 from db import (
+    BASE_DIR,
     init_all_dbs,
     list_books,
     list_corrections,
@@ -31,6 +33,7 @@ from db import (
     save_document_snapshot,
 )
 from editor import EditorWidget
+from legacy_import import import_legacy_app_data
 from history_panel import HistoryDialog
 from pdf_epub_bank import PdfBankPanel
 from reviewer import ReviewerPanel
@@ -123,6 +126,10 @@ class MainWindow(QMainWindow):
         file_menu.addAction(save_as_act)
 
         file_menu.addSeparator()
+        import_old_act = QAction("Import Old App Data…", self)
+        import_old_act.triggered.connect(self._import_legacy_data)
+        file_menu.addAction(import_old_act)
+
         snap_act = QAction("Save Snapshot / Note…", self)
         snap_act.setShortcut("Ctrl+Shift+H")
         snap_act.triggered.connect(self._quick_save_snapshot)
@@ -164,6 +171,15 @@ class MainWindow(QMainWindow):
             tools_menu.addAction(act)
 
         tools_menu.addSeparator()
+        vocabulary_act = QAction("Manage Custom Spellings & Learned Words", self)
+        vocabulary_act.triggered.connect(lambda: self.side_tabs.setCurrentIndex(2))
+        tools_menu.addAction(vocabulary_act)
+
+        roshei_act = QAction("Manage Roshei Teivos…", self)
+        roshei_act.triggered.connect(self._open_roshei_teivos)
+        tools_menu.addAction(roshei_act)
+
+        tools_menu.addSeparator()
         tools_hist = QAction("Version History & Notes…", self)
         tools_hist.triggered.connect(self._open_history_dialog)
         tools_menu.addAction(tools_hist)
@@ -189,10 +205,12 @@ class MainWindow(QMainWindow):
         backend = str(cfg.get("text_provider") or cfg.get("ai_backend") or "gemini").lower()
         if backend == "groq":
             key_state = "key set" if cfg.get("groq_api_key", "").strip() else "no key yet"
-            ai_text = f"Groq ({key_state})"
+            backup = " + Gemini backup" if cfg.get("gemini_api_key", "").strip() else ""
+            ai_text = f"Groq ({key_state}{backup})"
         elif backend == "gemini":
             key_state = "key set" if cfg.get("gemini_api_key", "").strip() else "no key yet"
-            ai_text = f"Gemini ({key_state})"
+            backup = " + Groq backup" if cfg.get("groq_api_key", "").strip() else ""
+            ai_text = f"Gemini ({key_state}{backup})"
         else:
             ai_text = f"Ollama ({cfg.get('ollama_model', 'qwen2.5:1.5b')})"
         rules_count = len(list_corrections())
@@ -227,6 +245,55 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage("Snapshot saved to Version History.", 4000)
 
+    def _import_legacy_data(self) -> None:
+        if any(worker.isRunning() for worker in self.findChildren(QThread)):
+            QMessageBox.warning(
+                self,
+                "Wait for Background Work",
+                "Stop or wait for current voice, AI, or source-indexing tasks before importing old app data.",
+            )
+            return
+        if self.editor._dirty:
+            QMessageBox.warning(
+                self,
+                "Save Current Edits First",
+                "Save the current document before importing. The import replaces same-name local "
+                "databases and settings; the current data and library will be backed up.",
+            )
+            return
+        guessed_old_root = BASE_DIR.parent / "maareches_kovetz_haaros"
+        start_dir = str(guessed_old_root if guessed_old_root.is_dir() else BASE_DIR.parent)
+        source_root = QFileDialog.getExistingDirectory(
+            self,
+            "Select the Old App Folder",
+            start_dir,
+        )
+        if not source_root:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Import Old App Data",
+            "Import the selected app's local databases, settings, recordings, documents, and library? "
+            "Files with matching names will be replaced. The current data and library will be moved "
+            "to a dated backup folder first. Everything stays on this PC.",
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            result = import_legacy_app_data(source_root)
+        except Exception as exc:
+            QMessageBox.critical(self, "Import Failed", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "Import Complete",
+            f"Imported {result['database_count']} database(s) and {result['file_count']} file(s).\n\n"
+            f"Previous app data backup:\n{result['backup_path']}\n\n"
+            "Close and reopen the app to load the imported settings and databases.",
+        )
+
     def _open_history_dialog(self) -> None:
         dlg = HistoryDialog(self.editor, self)
         dlg.exec()
@@ -245,6 +312,13 @@ class MainWindow(QMainWindow):
                 "Settings Error",
                 f"Could not open Settings:\n\n{type(exc).__name__}: {exc}",
             )
+
+    def _open_roshei_teivos(self) -> None:
+        dlg = SettingsDialog(self)
+        dlg.open_roshei_teivos_tab()
+        if dlg.exec():
+            self.editor.apply_editor_preferences()
+            self.update_status_bar()
 
     def _show_about(self) -> None:
         QMessageBox.information(

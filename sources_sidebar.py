@@ -21,7 +21,7 @@ import json
 import re
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -65,6 +65,37 @@ from db import (
 _MEM_SEFARIA_CACHE: Dict[str, Dict] = {}
 _MEM_LINKS_CACHE: Dict[str, Dict[str, List[Dict]]] = {}
 _MEM_NEGATIVE_SEFARIA_CACHE: set = set()
+
+_HEBREW_TO_LATIN_KEYS = {
+    "א": "t", "ב": "c", "ג": "d", "ד": "s", "ה": "v", "ו": "u",
+    "ז": "z", "ח": "j", "ט": "y", "י": "h", "כ": "f", "ך": "l",
+    "ל": "k", "מ": "n", "ם": "o", "נ": "b", "ן": "i", "ס": "x",
+    "ע": "g", "פ": "p", "ף": ";", "צ": "m", "ץ": ".", "ק": "e",
+    "ר": "r", "ש": "a", "ת": ",",
+}
+_LATIN_TO_HEBREW_KEYS = {value: key for key, value in _HEBREW_TO_LATIN_KEYS.items()}
+
+
+def convert_hebrew_keyboard_candidate(query: str) -> str:
+    """Return the QWERTY-key sequence behind text typed with the Hebrew layout active."""
+    return "".join(_HEBREW_TO_LATIN_KEYS.get(char, char) for char in query)
+
+
+def convert_latin_keyboard_candidate(query: str) -> str:
+    """Return the Hebrew-key sequence behind text typed with the English layout active."""
+    return "".join(_LATIN_TO_HEBREW_KEYS.get(char.lower(), char) for char in query)
+
+
+def _resolve_alias_with_tail(query: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    hit = resolve_source_alias(query)
+    if hit:
+        return hit, ""
+    words = query.split()
+    for split_at in range(len(words) - 1, 0, -1):
+        hit = resolve_source_alias(" ".join(words[:split_at]))
+        if hit:
+            return hit, " ".join(words[split_at:])
+    return None, ""
 
 
 def invalidate_source_lookup_cache(keys: Optional[List[str]] = None) -> None:
@@ -123,16 +154,59 @@ def resolve_source_query_candidates(
             "matched_titles": [],
         }
 
-    # 1. Exact/prefix alias match on full query or leading token (preserving trailing location)
-    alias_hit = resolve_source_alias(raw)
-    tail = ""
+    # 1. Exact/prefix alias match on the original query first.
+    alias_hit, tail = _resolve_alias_with_tail(raw)
+
+    # Only use a keyboard-layout conversion when it resolves to an explicit alias
+    # or a full known title. Never send a converted guess to Sefaria as a reference.
+    title_pool: List[str] = []
     if not alias_hit:
-        parts = raw.split(None, 1)
-        if len(parts) == 2:
-            head_hit = resolve_source_alias(parts[0])
-            if head_hit:
-                alias_hit = head_hit
-                tail = parts[1].strip()
+        title_pool = list(known_titles) if known_titles is not None else []
+        if known_titles is None:
+            title_pool.extend(list_source_bank_titles())
+            title_pool.extend(title for _ref, title in list_cached_sefaria_titles())
+            title_pool.extend(
+                str(row.get("full_title") or "").strip()
+                for row in list_source_aliases()
+                if str(row.get("full_title") or "").strip()
+            )
+
+    if not alias_hit:
+        converted_queries = []
+        if re.search(r"[\u0590-\u05FF]", raw):
+            converted_queries.append(convert_hebrew_keyboard_candidate(raw))
+        elif re.search(r"[A-Za-z]", raw):
+            converted_queries.append(convert_latin_keyboard_candidate(raw))
+        for converted in converted_queries:
+            hit, converted_tail = _resolve_alias_with_tail(converted)
+            if hit:
+                alias_hit = hit
+                tail = converted_tail
+                break
+            converted_norm = normalize_source_alias_key(converted)
+            for title in title_pool:
+                title_clean = str(title or "").strip()
+                title_norm = normalize_source_alias_key(title_clean)
+                if title_norm and (
+                    converted_norm == title_norm
+                    or converted_norm.startswith(title_norm + " ")
+                ):
+                    alias_hit = {
+                        "alias": raw,
+                        "full_title": title_clean,
+                        "sefaria_ref": "",
+                    }
+                    if converted_norm != title_norm:
+                        converted_words = converted.split()
+                        for split_at in range(1, len(converted_words) + 1):
+                            if normalize_source_alias_key(
+                                " ".join(converted_words[:split_at])
+                            ) == title_norm:
+                                tail = " ".join(converted_words[split_at:])
+                                break
+                    break
+            if alias_hit:
+                break
 
     if alias_hit:
         full_title = str(alias_hit.get("full_title") or "").strip()
@@ -151,20 +225,10 @@ def resolve_source_query_candidates(
     if len(q_base) >= 3 and q_base[0] in ("ב", "ה", "ו", "ל", "מ", "ש", "כ"):
         q_base = q_base[1:]
 
-    candidate_titles: List[str] = []
-    if known_titles is not None:
-        candidate_titles.extend(known_titles)
-    else:
-        candidate_titles.extend(list_source_bank_titles())
-        for _rk, t in list_cached_sefaria_titles():
-            candidate_titles.append(t)
-        for row in list_source_aliases():
-            ft = str(row.get("full_title") or "").strip()
-            if ft:
-                candidate_titles.append(ft)
+    candidate_titles = title_pool
 
     seen_norm = {normalize_source_alias_key(x) for x in matched_titles}
-    if len(q_base) >= 2:
+    if len(q_base) >= 3:
         for title in candidate_titles:
             t_clean = (title or "").strip()
             if not t_clean:
@@ -172,7 +236,12 @@ def resolve_source_query_candidates(
             t_norm = normalize_source_alias_key(t_clean)
             if t_norm in seen_norm:
                 continue
-            if (q_norm and q_norm in t_norm) or (q_base and q_base in t_norm):
+            title_words = t_norm.split()
+            if (
+                q_norm == t_norm
+                or t_norm.startswith(q_norm + " ")
+                or any(word.startswith(q_base) for word in title_words)
+            ):
                 seen_norm.add(t_norm)
                 matched_titles.append(t_clean)
                 local_queries.append(t_clean)
@@ -1492,10 +1561,28 @@ def _looks_like_natural_question(query: str) -> bool:
     q = query.strip()
     if "?" in q:
         return True
-    if len(q.split()) >= 5 and " on " not in q.lower():
-        return True
     lower = q.lower()
-    return any(lower.startswith(p) for p in ("where ", "what ", "which ", "find ", "source ", "איפה ", "היכן ", "מקור "))
+    return any(
+        lower.startswith(prefix)
+        for prefix in (
+            "where ",
+            "what ",
+            "which ",
+            "who ",
+            "find ",
+            "please find ",
+            "show me ",
+            "can you ",
+            "could you ",
+            "source ",
+            "source for ",
+            "איפה ",
+            "היכן ",
+            "איזה ",
+            "מי ",
+            "מקור ",
+        )
+    )
 
 
 
@@ -1781,7 +1868,8 @@ class SourceLookupWorker(QThread):
                         note = f"AI resolved to: {', '.join(resolved['sefaria_refs'][:4])}"
                     if resolved["local_keywords"]:
                         local_targets.extend(resolved["local_keywords"])
-                    continue
+                    if resolved["sefaria_refs"] or resolved["local_keywords"]:
+                        continue
                 except Exception:
                     pass
             resolved_alias = resolve_source_query_candidates(q)

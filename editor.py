@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QFont,
     QTextCharFormat,
     QTextCursor,
+    QTextListFormat,
     QTextOption,
 )
 from PySide6.QtWidgets import (
@@ -228,7 +229,8 @@ class EditorWidget(QWidget):
 
         self.save_btn = QPushButton("💾 Save to DB")
         self.save_btn.setProperty("primary", True)
-        self.save_btn.setToolTip("Save Name, Title, Body, inline Ha'aros, and Tags to local SQLite (+ online Google Sheet if configured)")
+        self.save_btn.setToolTip("Save your current edits and rich-text formatting to the local database")
+        self.save_btn.setShortcut("Ctrl+Alt+S")
         self.save_btn.clicked.connect(self.save_to_database)
         tb_layout.addWidget(self.save_btn)
 
@@ -429,6 +431,22 @@ class EditorWidget(QWidget):
 
         self.toolbar.addSeparator()
 
+        self.bullets_action = QAction("• Bullets", self)
+        self.bullets_action.setToolTip("Start a bulleted list")
+        self.bullets_action.triggered.connect(
+            lambda: self._create_list(QTextListFormat.ListDisc)
+        )
+        self.toolbar.addAction(self.bullets_action)
+
+        self.numbered_action = QAction("1. List", self)
+        self.numbered_action.setToolTip("Start a numbered list")
+        self.numbered_action.triggered.connect(
+            lambda: self._create_list(QTextListFormat.ListDecimal)
+        )
+        self.toolbar.addAction(self.numbered_action)
+
+        self.toolbar.addSeparator()
+
         self.align_right_action = QAction("Right", self)
         self.align_right_action.triggered.connect(lambda: self.text_edit.setAlignment(Qt.AlignRight | Qt.AlignAbsolute))
         self.toolbar.addAction(self.align_right_action)
@@ -468,6 +486,9 @@ class EditorWidget(QWidget):
         self.text_edit.textChanged.connect(self._on_text_changed)
         self.text_edit.cursorPositionChanged.connect(self._sync_toolbar_state)
         self.splitter.addWidget(self.text_edit)
+        self.editor_stats = QLabel("0 words · 0 characters")
+        self.editor_stats.setStyleSheet("color: #5F6770; font-size: 11px; padding: 2px 6px;")
+        outer.addWidget(self.editor_stats)
 
         # Collapsible Saved Ha'aros Drawer
         self.drawer = QFrame()
@@ -542,7 +563,13 @@ class EditorWidget(QWidget):
     def _on_text_changed(self) -> None:
         if not self._loading:
             self._set_dirty(True)
+        self._refresh_editor_stats()
         self.document_changed.emit()
+
+    def _refresh_editor_stats(self) -> None:
+        text = self.text_edit.toPlainText()
+        words = len(re.findall(r"\S+", text))
+        self.editor_stats.setText(f"{words:,} words · {len(text):,} characters")
 
     def _on_meta_changed(self) -> None:
         if not self._loading:
@@ -550,8 +577,8 @@ class EditorWidget(QWidget):
 
     def _set_dirty(self, dirty: bool) -> None:
         self._dirty = dirty
-        self.dirty_label.setText("● Unsaved" if dirty else "")
-        self.save_btn.setText("💾 Save to DB *" if dirty else "💾 Save to DB")
+        self.dirty_label.setText("● Unsaved changes" if dirty else "")
+        self.save_btn.setText("💾 Save Edits *" if dirty else "💾 Save Edits")
 
     def _autosave_if_dirty(self) -> None:
         if self._dirty and self.current_record_id is not None:
@@ -663,11 +690,15 @@ class EditorWidget(QWidget):
                     full_wav = self._recorder.stop_to_wav(save_full=True)
                     self._last_voice_audio = full_wav
                 except (OSError, sqlite3.Error) as exc:
+                    self.voice_btn.setEnabled(True)
+                    self.upload_audio_btn.setEnabled(True)
+                    self._set_voice_pill("PillError", "Recording could not be saved")
                     QMessageBox.warning(
                         self,
-                        "Learning Sample Not Saved",
-                        f"Your correction was recorded, but the local audio/text sample could not be saved:\n{exc}",
+                        "Could Not Save Recording",
+                        f"The recording could not be finalized or saved locally:\n{exc}",
                     )
+                    return
                 if not self._live_worker_busy and not self._live_queue:
                     self._set_voice_pill("PillSuccess", "Live done")
                     if self._last_voice_raw:
@@ -950,6 +981,15 @@ class EditorWidget(QWidget):
         cursor.mergeCharFormat(fmt)
         self.text_edit.mergeCurrentCharFormat(fmt)
 
+    def _create_list(self, style: QTextListFormat.Style) -> None:
+        cursor = self.text_edit.textCursor()
+        list_format = QTextListFormat()
+        list_format.setStyle(style)
+        list_format.setIndent(max(1, cursor.blockFormat().indent() + 1))
+        cursor.createList(list_format)
+        self.text_edit.setTextCursor(cursor)
+        self.text_edit.setFocus()
+
     def _on_font_family(self, font: QFont) -> None:
         fmt = QTextCharFormat()
         fmt.setFontFamily(font.family())
@@ -1199,7 +1239,11 @@ class EditorWidget(QWidget):
         self.author_edit.setText(str(fresh.get("name", "")))
         self.title_edit.setText(str(fresh.get("title", "")))
         self.tags_edit.setText(str(fresh.get("tags", "")))
-        self.text_edit.setPlainText(str(fresh.get("body", "")))
+        body_html = str(fresh.get("body_html") or "")
+        if body_html:
+            self.text_edit.setHtml(body_html)
+        else:
+            self.text_edit.setPlainText(str(fresh.get("body", "")))
         self._loading = False
         self._set_dirty(False)
         self.file_path_changed.emit(f"db:{self.current_record_id}")
@@ -1290,6 +1334,7 @@ class EditorWidget(QWidget):
             name=author,
             title=title,
             body=body,
+            body_html=self.text_edit.toHtml(),
             haaros_list=haaros,
             tags=tags,
             record_id=self.current_record_id,
