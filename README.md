@@ -32,7 +32,7 @@ Because this machine has **8 GB RAM** and **Intel Iris Xe with only 128 MB dedic
    - Transcribes via **Groq Whisper Large v3** by default, with Gemini and CPU-only `faster-whisper` as alternatives.
    - Saves user-confirmed word/phrase correction rules in `data/learning.db`; exact saved forms can be applied deterministically.
    - An optional AI proofreader is off by default because it can rewrite the transcript.
-   - Saves `(audio_clip.wav, approved_transcript)` locally only after the user chooses the learning/insert action; these samples can be exported for optional Colab fine-tuning.
+   - Saves `(audio_clip, approved_transcript)` locally only after the user chooses the learning/insert action; these samples can be exported for optional Colab fine-tuning.
 
 3. **PDF-to-EPUB 3 Bank with Multi-Folder Sync (`pdf_epub_bank.py`)**
    - Manage a persisted list of **multiple source PDF folders** (Add Folder, Remove, toggle **Recursive** subfolder scan).
@@ -90,6 +90,7 @@ python -m unittest test_voice_defaults.py
 2. Double-click **`run_app.bat`**.
    - On the first run, it automatically creates `.venv` and installs all required packages from `requirements.txt` (no CUDA needed).
    - On every run after that, it launches the desktop app immediately.
+3. If dependencies are already installed in your active Python environment, you can also run `python app.py` from this folder.
 
 ---
 
@@ -133,7 +134,7 @@ Your 8 GB RAM / Intel Iris Xe PC cannot train Whisper locally, so the app collec
 1. In the **Voice** tab, record, edit the transcript, then explicitly choose **Use Edited Transcript & Save Learning Sample**.
 2. The app remembers spelling corrections immediately; acoustic model fine-tuning is not automatic. Once you have collected suitable clips, click **Export Training Dataset (JSONL/ZIP)**.
 3. Upload the exported `.zip` from `data/exports/` to **Google Colab** with Runtime -> **T4 GPU** (free tier).
-4. Load `metadata.jsonl` + `clips/*.wav` with Hugging Face `datasets` and run a lightweight LoRA fine-tune (`peft`) on `openai/whisper-small` or `openai/whisper-medium` with Hebrew/mixed tokenizer settings, then export the merged model to CTranslate2 (`ct2-transformers-converter`) with `int8` quantization to drop back into your offline `faster-whisper` folder.
+4. Load `metadata.jsonl` and the referenced files under `clips/` or `audio/` with Hugging Face `datasets` and run a lightweight LoRA fine-tune (`peft`) on `openai/whisper-small` or `openai/whisper-medium` with Hebrew/mixed tokenizer settings, then export the merged model to CTranslate2 (`ct2-transformers-converter`) with `int8` quantization to drop back into your offline `faster-whisper` folder.
 
 ---
 

@@ -413,7 +413,7 @@ def save_training_clip(
     language_hint: str = "mixed",
     engine_used: str = "gemini",
 ) -> Path:
-    """Copy WAV clip into data/training_dataset/clips/ and log metadata in SQLite."""
+    """Copy an audio clip into the local training dataset and log its metadata."""
     ensure_directories()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     suffix = audio_src_path.suffix.lower() or ".wav"

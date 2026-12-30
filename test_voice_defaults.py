@@ -1,9 +1,9 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-import sys
 
 from ai_client import transcribe_audio_with_groq
 from db import DEFAULT_CONFIG
